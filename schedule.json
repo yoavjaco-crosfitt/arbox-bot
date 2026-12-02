@@ -1,6 +1,11 @@
 {
   "classes": [],
-  "plan": [],
+  "plan": [
+    {
+      "date": "2026-12-06",
+      "time": "07:00"
+    }
+  ],
   "class_name_contains": "W.O.D",
   "join_standby_if_full": true,
   "skip_dates": []

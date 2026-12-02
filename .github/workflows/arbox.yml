@@ -1,0 +1,54 @@
+name: Arbox auto-register
+
+on:
+  schedule:
+    # Hourly at :20 (UTC) around the times classes open (07:00-10:00 and 16:00-20:00 Israel time,
+    # winter+summer). Each run handles classes whose registration opens within the next ~75 minutes,
+    # waits for the exact second and registers. A run with nothing due exits right away.
+    - cron: "20 3-7 * * *"
+    - cron: "20 12-17 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "discover = show ids and classes | test-notify = test push | book = register now | run = normal run"
+        type: choice
+        options: [discover, test-notify, book, run]
+        default: discover
+      date:
+        description: "for book: YYYY-MM-DD"
+        required: false
+      time:
+        description: "for book: HH:MM"
+        required: false
+
+concurrency:
+  group: arbox
+  cancel-in-progress: false
+
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests==2.32.3
+      - name: Run bot
+        env:
+          ARBOX_EMAIL: ${{ secrets.ARBOX_EMAIL }}
+          ARBOX_PASSWORD: ${{ secrets.ARBOX_PASSWORD }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          ARBOX_BOX_ID: ${{ vars.ARBOX_BOX_ID }}
+          ARBOX_LOCATION_ID: ${{ vars.ARBOX_LOCATION_ID }}
+          ARBOX_MEMBERSHIP_ID: ${{ vars.ARBOX_MEMBERSHIP_ID }}
+          MODE: ${{ github.event.inputs.mode || 'run' }}
+          BOOK_DATE: ${{ github.event.inputs.date }}
+          BOOK_TIME: ${{ github.event.inputs.time }}
+        run: |
+          if [ "$MODE" = "book" ]; then
+            python arbox_bot.py book "$BOOK_DATE" "$BOOK_TIME"
+          else
+            python arbox_bot.py "$MODE"
+          fi

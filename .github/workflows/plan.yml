@@ -1,0 +1,62 @@
+name: Set weekly plan
+
+on:
+  schedule:
+    # Friday morning reminder (06:00 winter / 07:00 summer Israel time)
+    - cron: "0 4 * * 5"
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: "Next week's classes, e.g.  ראשון 07:00, שלישי 19:00, חמישי 07:00   (write none for no classes)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: plan
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ARBOX_EMAIL: ${{ secrets.ARBOX_EMAIL }}
+      ARBOX_PASSWORD: ${{ secrets.ARBOX_PASSWORD }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      ARBOX_BOX_ID: ${{ vars.ARBOX_BOX_ID }}
+      ARBOX_LOCATION_ID: ${{ vars.ARBOX_LOCATION_ID }}
+      ARBOX_MEMBERSHIP_ID: ${{ vars.ARBOX_MEMBERSHIP_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests==2.32.3
+
+      - name: Friday reminder
+        if: github.event_name == 'schedule'
+        run: python arbox_bot.py remind
+
+      - name: Save plan
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PLAN_TEXT: ${{ github.event.inputs.plan }}
+        run: python arbox_bot.py set-plan
+
+      - name: Commit plan
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name "arbox-bot"
+          git config user.email "arbox-bot@users.noreply.github.com"
+          git add schedule.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update weekly plan"
+            git push || { echo "::error title=שמירת התוכנית ל-GitHub נכשלה::git push נכשל"; exit 1; }
+          fi
+
+      - name: Register right away for classes that are already open
+        if: github.event_name == 'workflow_dispatch'
+        run: python arbox_bot.py catchup

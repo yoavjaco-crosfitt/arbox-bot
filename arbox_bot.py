@@ -118,12 +118,18 @@ def he_day(d: date) -> str:
 # ---------------------------------------------------------------- Arbox client
 
 class Arbox:
-    def __init__(self, email: str, password: str):
+    def __init__(
+        self,
+        email: Optional[str] = None,
+        password: Optional[str] = None,
+        token: Optional[str] = None,
+        refresh: Optional[str] = None,
+    ):
         self.email = email
         self.password = password
         self.s = requests.Session()
-        self.token: Optional[str] = None
-        self.refresh: Optional[str] = None
+        self.token: Optional[str] = token
+        self.refresh: Optional[str] = refresh
         self.box_id: Optional[int] = int(os.environ["ARBOX_BOX_ID"]) if os.environ.get("ARBOX_BOX_ID") else None
         self.location_id: Optional[int] = (
             int(os.environ["ARBOX_LOCATION_ID"]) if os.environ.get("ARBOX_LOCATION_ID") else None
@@ -139,7 +145,7 @@ class Arbox:
             "User-Agent": "okhttp/4.9.2",
             "referername": "app",
             "version": "13",
-            "whitelabel": os.environ.get("ARBOX_WHITELABEL", "Arbox"),
+            "whitelabel": os.environ.get("ARBOX_WHITELABEL", "ROUND2"),
             "lang": "he",
         }
         if self.token:
@@ -168,6 +174,11 @@ class Arbox:
     # -- auth / ids
 
     def login(self) -> None:
+        if self.token:
+            log("using saved access token (no login needed)")
+            return
+        if not self.email or not self.password:
+            raise RuntimeError("No ARBOX_ACCESS_TOKEN and no ARBOX_EMAIL/ARBOX_PASSWORD – cannot log in")
         r = self._post("/user/login", {"email": self.email, "password": self.password})
         if r.status_code != 200:
             raise RuntimeError(f"Login failed ({r.status_code}): {self._err(r)}")
@@ -546,9 +557,12 @@ def cmd_remind() -> int:
 
 
 def make_api() -> Arbox:
+    token = os.environ.get("ARBOX_ACCESS_TOKEN")
+    if token:
+        return Arbox(token=token, refresh=os.environ.get("ARBOX_REFRESH_TOKEN"))
     email, password = os.environ.get("ARBOX_EMAIL"), os.environ.get("ARBOX_PASSWORD")
     if not email or not password:
-        raise RuntimeError("Missing ARBOX_EMAIL / ARBOX_PASSWORD secrets")
+        raise RuntimeError("Missing ARBOX_ACCESS_TOKEN (or ARBOX_EMAIL / ARBOX_PASSWORD) secrets")
     return Arbox(email, password)
 
 

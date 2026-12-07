@@ -488,7 +488,8 @@ def parse_plan_text(text: str, today: date) -> Tuple[List[Dict[str, str]], List[
             if idx is None:
                 errors.append(f"'{raw}' - לא מצאתי יום")
                 continue
-            d = week_start + timedelta(days=(idx + 1) % 7)
+            days_ahead = (idx - today.weekday()) % 7
+            d = today + timedelta(days=days_ahead or 7)   # nearest such day, never today itself
         e = {"date": d.isoformat(), "time": f"{hh:02d}:{mm:02d}"}
         if e not in entries:
             entries.append(e)

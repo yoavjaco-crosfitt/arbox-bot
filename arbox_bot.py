@@ -155,10 +155,10 @@ class Arbox:
         return h
 
     def _post(self, path: str, payload: Dict[str, Any]) -> requests.Response:
-        return self.s.post(f"{API}{path}", headers=self.headers(), json=payload, timeout=15)
+        return self.s.post(f"{API}{path}", headers=self.headers(), json=payload, timeout=5)
 
     def _get(self, path: str) -> requests.Response:
-        return self.s.get(f"{API}{path}", headers=self.headers(), timeout=15)
+        return self.s.get(f"{API}{path}", headers=self.headers(), timeout=5)
 
     @staticmethod
     def _err(resp: requests.Response) -> str:

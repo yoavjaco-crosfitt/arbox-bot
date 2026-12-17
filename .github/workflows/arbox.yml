@@ -21,10 +21,6 @@ on:
         description: "for book: HH:MM"
         required: false
 
-concurrency:
-  group: arbox
-  cancel-in-progress: false
-
 jobs:
   register:
     runs-on: ubuntu-latest

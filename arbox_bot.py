@@ -38,7 +38,7 @@ CONFIG_PATH = Path(os.environ.get("ARBOX_CONFIG", Path(__file__).with_name("sche
 OPEN_HOURS_BEFORE = 72      # registration opens 72h before the class
 LOOKAHEAD_MIN = 75          # a run handles classes whose registration opens within this many minutes
 LATE_GRACE_MIN = 45         # ...or opened up to this many minutes ago (GitHub cron can be late)
-REGISTER_WINDOW_SEC = 90    # keep retrying for this long after opening
+REGISTER_WINDOW_SEC = 150   # keep retrying for this long after opening
 RETRY_INTERVAL_SEC = 0.4
 FIRE_EARLY_SEC = 0.3        # first attempt this much before the exact opening second
 

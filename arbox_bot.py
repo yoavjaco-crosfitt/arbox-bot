@@ -14,6 +14,9 @@ Modes:
   python arbox_bot.py set-plan "<text>"       save next week's classes (e.g. "sun 07:00, tue 19:00")
   python arbox_bot.py catchup      register right now for plan classes whose registration is already open
   python arbox_bot.py remind       push reminder to set next week's plan
+  python arbox_bot.py status [YYYY-MM-DD HH:MM]
+                                   check booked / standby / not-registered for planned classes
+                                   (or one specific class) and write the result to status.json
 
 Uses Arbox's unofficial mobile API (apiappv2.arboxapp.com). It can change without notice.
 """
@@ -34,6 +37,7 @@ TZ = ZoneInfo("Asia/Jerusalem")
 API = os.environ.get("ARBOX_API_BASE", "https://apiappv2.arboxapp.com/api/v2")
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 CONFIG_PATH = Path(os.environ.get("ARBOX_CONFIG", Path(__file__).with_name("schedule.json")))
+STATUS_PATH = Path(os.environ.get("ARBOX_STATUS", Path(__file__).with_name("status.json")))
 
 OPEN_HOURS_BEFORE = 72      # registration opens 72h before the class
 LOOKAHEAD_MIN = 75          # a run handles classes whose registration opens within this many minutes
@@ -623,6 +627,68 @@ def cmd_discover() -> int:
     return 0
 
 
+def cmd_status(d_str: str = "", hhmm: str = "") -> int:
+    """Report, for each upcoming planned class (or one specific class), whether the
+    user is booked, on the standby list, or not registered. Writes status.json so
+    the result can be read back from the repo; never registers or changes anything."""
+    cfg = load_config()
+    at = now()
+    if d_str and hhmm:
+        targets = [{"date": d_str, "time": hhmm}]
+    else:
+        targets = [
+            p for p in cfg.get("plan", [])
+            if _class_dt(date.fromisoformat(p["date"]), p["time"]) >= at
+        ]
+    targets = sorted(targets, key=lambda p: (p["date"], p["time"]))
+    name_filter = cfg.get("class_name_contains", "")
+
+    results: List[Dict[str, Any]] = []
+    if targets:
+        api = make_api()
+        api.login()
+        api.resolve_ids()
+        d_from = min(date.fromisoformat(p["date"]) for p in targets)
+        d_to = max(date.fromisoformat(p["date"]) for p in targets) + timedelta(days=1)
+        entries = api.schedule(d_from, d_to)
+        for p in targets:
+            d = date.fromisoformat(p["date"])
+            class_dt = _class_dt(d, p["time"])
+            entry = find_entry(entries, d, p["time"], name_filter)
+            if entry is None:
+                status = "not_found"
+            elif entry.get("user_booked"):
+                status = "booked"
+            elif entry.get("user_in_standby"):
+                status = "standby"
+            else:
+                status = "not_registered"
+            results.append({
+                "date": p["date"],
+                "time": p["time"],
+                "day_he": he_day(d),
+                "class_name": class_name(entry) if entry else None,
+                "status": status,
+                "free": entry.get("free") if entry else None,
+                "max_users": entry.get("max_users") if entry else None,
+                "registration_open": at >= class_dt - timedelta(hours=OPEN_HOURS_BEFORE),
+            })
+
+    payload = {"checked_at": at.isoformat(), "classes": results}
+    with open(STATUS_PATH, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+    labels = {"booked": "רשום ✅", "standby": "ברשימת המתנה ⏳",
+              "not_registered": "לא רשום ❌", "not_found": "השיעור לא נמצא ❓"}
+    if not results:
+        log("status: no upcoming planned classes")
+    for r in results:
+        log(f"status {r['date']} {r['time']} ({r['day_he']}): {labels[r['status']]}"
+            f" free={r['free']}/{r['max_users']} registration_open={r['registration_open']}")
+    return 0
+
+
 def main(argv: List[str]) -> int:
     mode = argv[1] if len(argv) > 1 else "run"
     try:
@@ -641,6 +707,8 @@ def main(argv: List[str]) -> int:
             return 0
         if mode == "book" and len(argv) == 4:
             return cmd_book(argv[2], argv[3])
+        if mode == "status":
+            return cmd_status(argv[2] if len(argv) > 3 else "", argv[3] if len(argv) > 3 else "")
         print(__doc__)
         return 2
     except Exception as exc:  # noqa: BLE001

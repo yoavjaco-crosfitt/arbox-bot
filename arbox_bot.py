@@ -18,6 +18,9 @@ Modes:
                                    check booked / standby / not-registered for planned classes
                                    (or one specific class) and write the result to status.json
 
+A plan entry may carry its own "class_name_contains" (e.g. "W.LIFTING" for the
+weightlifting class); entries without one use the top-level filter (default "W.O.D").
+
 Uses Arbox's unofficial mobile API (apiappv2.arboxapp.com). It can change without notice.
 """
 
@@ -291,6 +294,13 @@ def find_entry(entries: List[Dict[str, Any]], d: date, hhmm: str, name_filter: s
     return cands[0] if cands else None
 
 
+def entry_name_filter(cfg: Dict[str, Any], entry: Optional[Dict[str, Any]]) -> str:
+    """Per-entry class-name filter (e.g. a W.LIFTING plan entry), else the global one."""
+    if entry and entry.get("class_name_contains"):
+        return str(entry["class_name_contains"])
+    return cfg.get("class_name_contains", "")
+
+
 # ---------------------------------------------------------------- planning
 
 def _class_dt(d: date, hhmm: str) -> datetime:
@@ -328,7 +338,8 @@ def due_targets(cfg: Dict[str, Any], at: datetime, catchup: bool = False) -> Lis
         else:
             ok = at - timedelta(minutes=LATE_GRACE_MIN) <= open_dt <= at + timedelta(minutes=LOOKAHEAD_MIN)
         if ok:
-            out[class_dt] = (open_dt, class_dt, {"time": p["time"]})
+            out[class_dt] = (open_dt, class_dt, {"time": p["time"],
+                                                 "class_name_contains": p.get("class_name_contains", "")})
     return sorted(out.values(), key=lambda t: t[0])
 
 
@@ -344,10 +355,11 @@ def sleep_until(target: datetime) -> None:
 
 # ---------------------------------------------------------------- flows
 
-def book_one(api: Arbox, cfg: Dict[str, Any], open_dt: datetime, class_dt: datetime, label_time: str) -> str:
+def book_one(api: Arbox, cfg: Dict[str, Any], open_dt: datetime, class_dt: datetime, label_time: str,
+             name_filter: str = "") -> str:
     """Wait for opening and register. Returns status: booked / already / standby / full / failed."""
     d = class_dt.date()
-    name_filter = cfg.get("class_name_contains", "")
+    name_filter = name_filter or cfg.get("class_name_contains", "")
     label = f"{he_day(d)} {d.strftime('%d/%m')} {label_time}"
     entry = None
     open_dt = max(open_dt, now())   # late run / catch-up: registration is already open
@@ -495,6 +507,8 @@ def parse_plan_text(text: str, today: date) -> Tuple[List[Dict[str, str]], List[
             days_ahead = (idx - today.weekday()) % 7
             d = today + timedelta(days=days_ahead or 7)   # nearest such day, never today itself
         e = {"date": d.isoformat(), "time": f"{hh:02d}:{mm:02d}"}
+        if re.search(r"הנפות|lifting", raw, re.IGNORECASE):
+            e["class_name_contains"] = "W.LIFTING"
         if e not in entries:
             entries.append(e)
     entries.sort(key=lambda e: (e["date"], e["time"]))
@@ -503,7 +517,8 @@ def parse_plan_text(text: str, today: date) -> Tuple[List[Dict[str, str]], List[
 
 def fmt_entry(p: Dict[str, str]) -> str:
     d = date.fromisoformat(p["date"])
-    return f"{he_day(d)} {d.strftime('%d/%m')} {p['time']}"
+    suffix = " (הנפות)" if p.get("class_name_contains") else ""
+    return f"{he_day(d)} {d.strftime('%d/%m')} {p['time']}{suffix}"
 
 
 def cmd_set_plan(text: str) -> int:
@@ -542,7 +557,7 @@ def cmd_catchup() -> int:
     rc = 0
     for open_dt, class_dt, c in targets:
         log(f"catch-up {class_dt.isoformat()}")
-        if book_one(api, cfg, open_dt, class_dt, c["time"]) == "failed":
+        if book_one(api, cfg, open_dt, class_dt, c["time"], entry_name_filter(cfg, c)) == "failed":
             gh_error("catch-up נכשל", f"לא הצלחתי להירשם לשיעור {class_dt.strftime('%Y-%m-%d %H:%M')}")
             rc = 1
     return rc
@@ -583,7 +598,7 @@ def cmd_run() -> int:
     rc = 0
     for open_dt, class_dt, c in targets:
         log(f"class {class_dt.isoformat()} – registration opens {open_dt.strftime('%a %H:%M')}")
-        status = book_one(api, cfg, open_dt, class_dt, c["time"])
+        status = book_one(api, cfg, open_dt, class_dt, c["time"], entry_name_filter(cfg, c))
         log(f"result: {status}")
         if status == "failed":
             gh_error("ההרשמה נכשלה", f"לא הצלחתי להירשם לשיעור {class_dt.strftime('%Y-%m-%d %H:%M')}")
@@ -599,7 +614,9 @@ def cmd_book(d_str: str, hhmm: str) -> int:
     api = make_api()
     api.login()
     api.resolve_ids()
-    status = book_one(api, cfg, now(), class_dt, hhmm)
+    plan_entry = next((p for p in cfg.get("plan", [])
+                       if p["date"] == d_str and p["time"] == hhmm), None)
+    status = book_one(api, cfg, now(), class_dt, hhmm, entry_name_filter(cfg, plan_entry))
     log(f"result: {status}")
     if status == "failed":
         gh_error("ההרשמה נכשלה", f"לא הצלחתי להירשם לשיעור {class_dt.strftime('%Y-%m-%d %H:%M')}")
@@ -634,14 +651,15 @@ def cmd_status(d_str: str = "", hhmm: str = "") -> int:
     cfg = load_config()
     at = now()
     if d_str and hhmm:
-        targets = [{"date": d_str, "time": hhmm}]
+        plan_entry = next((p for p in cfg.get("plan", [])
+                           if p["date"] == d_str and p["time"] == hhmm), None)
+        targets = [dict(plan_entry) if plan_entry else {"date": d_str, "time": hhmm}]
     else:
         targets = [
             p for p in cfg.get("plan", [])
             if _class_dt(date.fromisoformat(p["date"]), p["time"]) >= at
         ]
     targets = sorted(targets, key=lambda p: (p["date"], p["time"]))
-    name_filter = cfg.get("class_name_contains", "")
 
     results: List[Dict[str, Any]] = []
     if targets:
@@ -654,7 +672,7 @@ def cmd_status(d_str: str = "", hhmm: str = "") -> int:
         for p in targets:
             d = date.fromisoformat(p["date"])
             class_dt = _class_dt(d, p["time"])
-            entry = find_entry(entries, d, p["time"], name_filter)
+            entry = find_entry(entries, d, p["time"], entry_name_filter(cfg, p))
             if entry is None:
                 status = "not_found"
             elif entry.get("user_booked"):

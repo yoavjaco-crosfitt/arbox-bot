@@ -7,8 +7,7 @@
     {"date": "2026-12-23", "time": "19:00"},
     {"date": "2026-12-25", "time": "09:00"},
     {"date": "2026-12-27", "time": "07:00"},
-    {"date": "2026-12-28", "time": "18:00", "class_name_contains": "W.LIFTING"},
-    {"date": "2026-12-30", "time": "08:00"}
+    {"date": "2026-12-28", "time": "18:00", "class_name_contains": "W.LIFTING"}
   ],
   "class_name_contains": "W.O.D",
   "join_standby_if_full": true,
